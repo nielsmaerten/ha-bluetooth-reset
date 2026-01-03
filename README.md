@@ -1,9 +1,13 @@
-# Bluetooth Recovery Pipeline (Home Assistant + Proxmox)
+# Home Assistant Bluetooth Dongle Reset Automation
+
+My Home Assistant runs inside Docker and uses a USB Bluetooth dongle. But sometimes Bluetooth gets stuck in a *degraded/passive scanning state* and only recovers after a full power-cycle of the dongle. This repo contains a solution I came up with: 
+
+Give Home Assistant a way to request a full power-cycle of the USB Bluetooth dongle from the host, using a shared signal file and a host-side checker script.
 
 ## Initial issue
 Home Assistant’s Bluetooth stack occasionally gets stuck in a degraded/passive scanning state. When this happens, scans degrade or fail until the Bluetooth dongle is power-cycled.
 
-## Proposed solution (high level)
+## Solution (high level)
 Create a reliable, low-touch recovery pipeline:
 - Home Assistant detects degraded Bluetooth messages in logs.
 - HA writes a timestamp “signal” file to a shared path.
@@ -20,7 +24,7 @@ Signal flow:
 6) HA keeps re-signaling until logs stop, then clears the signal.
 7) If degraded > 30 minutes, HA sends ntfy alert.
 
-## What was built
+## What was built (with some help from Codex 5.2)
 
 ### 1) Signal path and mounts
 We standardized on a runtime signal path:
@@ -46,7 +50,7 @@ Helpers created:
 - `input_datetime.bt_last_problem`
 - `input_datetime.bt_last_signal`
 
-Automations (all enabled):
+Automations:
 1) **Detect degraded mode and request host reset**
 2) **Keepalive reset request while degraded**
 3) **Clear reset signal after recovery**
@@ -75,6 +79,19 @@ Systemd:
 - Manual host test by writing `/run/ha-signals/bluetooth-reset` and starting the service.
 - HA test using `shell_command.bt_signal_request_reset`.
 - Both confirmed by host log entries from `ha-bt-reset`.
+
+## Installation snippet (Home Assistant)
+
+Add this to your `shell_command.yaml` (or merge into `configuration.yaml`):
+
+```yaml
+shell_command:
+  bt_signal_request_reset: "date +%s > /run/ha-signals/bluetooth-reset"
+  bt_signal_clear_reset: "rm -f /run/ha-signals/bluetooth-reset"
+  bt_signal_touch_reset: "date +%s > /run/ha-signals/bluetooth-reset"
+```
+
+Restart Home Assistant after adding these.
 
 ## Improvements / remaining issues
 
