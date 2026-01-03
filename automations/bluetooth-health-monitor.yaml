@@ -1,0 +1,147 @@
+- alias: "Bluetooth: detect degraded mode and request host reset"
+  mode: single
+  initial_state: false
+  trigger:
+    - platform: event
+      event_type: system_log_event
+  variables:
+    msg: "{{ trigger.event.data.message | default('') }}"
+  condition:
+    - condition: template
+      value_template: >-
+        {{
+          'stuck in passive scanning mode' in msg
+          or 'requires a complete power cycle' in msg
+          or 'Successful fall-back to passive scanning mode' in msg
+          or 'Bluetooth scanner has gone quiet' in msg
+          or 'Could not reset the power state of the Bluetooth adapter' in msg
+        }}
+  action:
+    - service: input_datetime.set_datetime
+      target:
+        entity_id: input_datetime.bt_last_problem
+      data:
+        datetime: "{{ now().isoformat() }}"
+    - choose:
+        - conditions:
+            - condition: state
+              entity_id: input_boolean.bt_issue_active
+              state: "off"
+          sequence:
+            - service: input_boolean.turn_on
+              target:
+                entity_id: input_boolean.bt_issue_active
+            - service: input_boolean.turn_off
+              target:
+                entity_id: input_boolean.bt_alarm_sent
+            - service: input_datetime.set_datetime
+              target:
+                entity_id: input_datetime.bt_issue_start
+              data:
+                datetime: "{{ now().isoformat() }}"
+    - condition: template
+      value_template: >-
+        {% set last = states('input_datetime.bt_last_signal') %}
+        {% if last in ['unknown','unavailable','none',''] %}
+          true
+        {% else %}
+          {{ (now() - as_datetime(last)).total_seconds() > 60 }}
+        {% endif %}
+    - service: input_datetime.set_datetime
+      target:
+        entity_id: input_datetime.bt_last_signal
+      data:
+        datetime: "{{ now().isoformat() }}"
+    - service: shell_command.bt_signal_request_reset
+
+- alias: "Bluetooth: keepalive reset request while degraded"
+  mode: single
+  initial_state: false
+  trigger:
+    - platform: time_pattern
+      minutes: "/1"
+  condition:
+    - condition: state
+      entity_id: input_boolean.bt_issue_active
+      state: "on"
+    - condition: template
+      value_template: >-
+        {% set last = states('input_datetime.bt_last_signal') %}
+        {% if last in ['unknown','unavailable','none',''] %}
+          true
+        {% else %}
+          {{ (now() - as_datetime(last)).total_seconds() > 240 }}
+        {% endif %}
+  action:
+    - service: input_datetime.set_datetime
+      target:
+        entity_id: input_datetime.bt_last_signal
+      data:
+        datetime: "{{ now().isoformat() }}"
+    - service: shell_command.bt_signal_touch_reset
+
+- alias: "Bluetooth: clear reset signal after recovery"
+  mode: single
+  initial_state: false
+  trigger:
+    - platform: time_pattern
+      minutes: "/1"
+  condition:
+    - condition: state
+      entity_id: input_boolean.bt_issue_active
+      state: "on"
+    - condition: template
+      value_template: >-
+        {% set last = states('input_datetime.bt_last_problem') %}
+        {% if last in ['unknown','unavailable','none',''] %}
+          false
+        {% else %}
+          {{ (now() - as_datetime(last)).total_seconds() > 300 }}
+        {% endif %}
+  action:
+    - service: shell_command.bt_signal_clear_reset
+    - service: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.bt_issue_active
+
+- alias: "Bluetooth: alarm if degraded > 30 minutes"
+  mode: single
+  initial_state: false
+  trigger:
+    - platform: time_pattern
+      minutes: "/1"
+  condition:
+    - condition: state
+      entity_id: input_boolean.bt_issue_active
+      state: "on"
+    - condition: state
+      entity_id: input_boolean.bt_alarm_sent
+      state: "off"
+    - condition: template
+      value_template: >-
+        {% set start = states('input_datetime.bt_issue_start') %}
+        {% if start in ['unknown','unavailable','none',''] %}
+          false
+        {% else %}
+          {{ (now() - as_datetime(start)).total_seconds() > 1800 }}
+        {% endif %}
+    - condition: template
+      value_template: >-
+        {% set last = states('input_datetime.bt_last_problem') %}
+        {% if last in ['unknown','unavailable','none',''] %}
+          false
+        {% else %}
+          {{ (now() - as_datetime(last)).total_seconds() <= 300 }}
+        {% endif %}
+  action:
+    - service: ntfy.publish
+      target:
+        entity_id: notify.ntfy
+      data:
+        title: "Bluetooth degraded"
+        message: >-
+          Home Assistant: Bluetooth adapter still degraded after 30 minutes of recovery attempts.
+          Current time: {{ now().isoformat() }}
+    - service: input_boolean.turn_on
+      target:
+        entity_id: input_boolean.bt_alarm_sent

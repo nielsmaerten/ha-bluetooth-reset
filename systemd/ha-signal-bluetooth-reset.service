@@ -1,0 +1,7 @@
+[Unit]
+Description=Home Assistant signal: reset Bluetooth USB dongle if requested
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ha-signal-bluetooth-reset-check.sh
